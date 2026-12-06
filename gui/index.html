@@ -1259,10 +1259,21 @@
     // --- State Restore ---
     function restoreState() {
         pywebview.api.get_active_state().then(state => {
+            const pathMissing = Boolean(state.ai_path && state.ai_path_exists === false);
             if (state.ai_path) {
                 const pathEl = document.getElementById('model-folder-path');
-                if (pathEl) pathEl.value = state.ai_path;
-                if (state.ai_loaded) {
+                if (pathEl) pathEl.value = pathMissing ? "" : state.ai_path;
+                if (pathMissing) {
+                    const statusEl = document.getElementById('gpu-status-text');
+                    if (statusEl) {
+                        statusEl.innerText = "Saved model missing on disk — please select a model";
+                        statusEl.classList.add('text-error');
+                    }
+                    if (!window._missingModelNotified && typeof appendTerminal === 'function') {
+                        window._missingModelNotified = true;
+                        appendTerminal("Saved model path not found on disk: " + state.ai_path + ". Please select an existing model.");
+                    }
+                } else if (state.ai_loaded) {
                     const statusEl = document.getElementById('gpu-status-text');
                     if (statusEl) statusEl.innerText = "✓ Active Model: " + state.ai_path.split(/[\\/]/).pop();
                 } else {
@@ -1308,8 +1319,8 @@
             if (typeof switchSidebarTab === 'function') switchSidebarTab(targetTab, false);
             if (typeof refreshConversations === 'function') refreshConversations();
             if (typeof refreshFileTree === 'function') refreshFileTree();
-            // Auto-load AI model if path saved but not loaded (Only attempt ONCE per session!)
-            if (state.ai_path && !state.ai_loaded && !window._autoLoadAttempted && !window.isModelLoading) {
+            // Auto-load AI model if path exists on disk but not loaded (Only attempt ONCE per session!)
+            if (state.ai_path && !pathMissing && !state.ai_loaded && !window._autoLoadAttempted && !window.isModelLoading) {
                 window._autoLoadAttempted = true;
                 window.isModelLoading = true;
                 if (typeof appendTerminal === 'function') appendTerminal("Auto-loading AI model: " + state.ai_path);
@@ -1345,7 +1356,7 @@
 
             const modal = document.getElementById('first-run-modal');
             if (modal) {
-                if (!state.ai_path && sessionStorage.getItem('welcome_seen') !== 'true') {
+                if ((!state.ai_path || pathMissing) && sessionStorage.getItem('welcome_seen') !== 'true') {
                     modal.classList.remove('hidden');
                     modal.style.display = 'flex';
                 } else {
@@ -2182,8 +2193,8 @@
                     return;
                 }
 
-                // Case 2: A model has been selected (state.ai_path exists), but is not in memory yet
-                if (state.ai_path) {
+                // Case 2: A model has been selected (and exists on disk), but is not in memory yet
+                if (state.ai_path && state.ai_path_exists !== false) {
                     window._pendingPrompt = prompt;
                     input.value = "";
                     const modelName = state.ai_path.split(/[\\/]/).pop();

@@ -94,13 +94,42 @@ class UniversalAIEngine:
                 self.tokenizer = None
                 gc.collect()
 
-            self.model_path = model_path
+            self.model_path = None
             self._cancel_requested = False
 
             def log_callback(msg):
                 emit({"event": "status", "message": str(msg)})
 
-            size_gb = (os.path.getsize(model_path) / (1024**3)) if os.path.isfile(model_path) else 10.0
+            if not model_path or not os.path.exists(model_path):
+                err_msg = (
+                    f"Model file or folder not found on disk: '{model_path}'. "
+                    "Please open the Models menu and select an existing model."
+                )
+                log_callback(err_msg)
+                emit({"event": "loaded", "success": False, "error": err_msg})
+                return
+
+            # If a folder contains a single .gguf and no config.json, resolve directly to that .gguf file
+            if os.path.isdir(model_path) and not os.path.exists(os.path.join(model_path, "config.json")):
+                gguf_files = [
+                    os.path.join(model_path, f)
+                    for f in sorted(os.listdir(model_path))
+                    if f.lower().endswith(".gguf") and os.path.isfile(os.path.join(model_path, f))
+                ]
+                if gguf_files:
+                    model_path = gguf_files[0]
+
+            self.model_path = model_path
+
+            if os.path.isfile(model_path):
+                size_bytes = os.path.getsize(model_path)
+            else:
+                size_bytes = sum(
+                    os.path.getsize(os.path.join(model_path, f))
+                    for f in os.listdir(model_path)
+                    if not f.startswith(".") and os.path.isfile(os.path.join(model_path, f))
+                )
+            size_gb = size_bytes / (1024**3)
             log_callback(f"Resolving model architecture: {os.path.basename(model_path)} ({size_gb:.2f} GB)...")
 
             lower = str(model_path).lower()
@@ -118,6 +147,7 @@ class UniversalAIEngine:
                 try:
                     log_callback("Model size is compact (< 2.5GB). Initializing Fast In-Memory GGUF engine...")
                     import torch
+                    import transformers
                     from transformers import AutoTokenizer, AutoModelForCausalLM
 
                     gguf_dir = os.path.dirname(model_path)
@@ -129,13 +159,15 @@ class UniversalAIEngine:
 
                     dev = "cuda:0" if (use_gpu and torch.cuda.is_available()) else "cpu"
                     dtype = torch.float16 if dev != "cpu" else torch.float32
+                    dtype_kw = "dtype" if int(transformers.__version__.split(".")[0]) >= 5 else "torch_dtype"
+                    fast_kwargs = {
+                        "gguf_file": gguf_file,
+                        dtype_kw: dtype,
+                    }
+                    if dev != "cpu":
+                        fast_kwargs["device_map"] = "auto"
 
-                    self.model = AutoModelForCausalLM.from_pretrained(
-                        gguf_dir,
-                        gguf_file=gguf_file,
-                        torch_dtype=dtype,
-                        device_map="auto" if dev != "cpu" else None
-                    )
+                    self.model = AutoModelForCausalLM.from_pretrained(gguf_dir, **fast_kwargs)
                     if dev == "cpu":
                         self.model = self.model.to("cpu")
 
@@ -193,6 +225,7 @@ class UniversalAIEngine:
                     if matched_repo:
                         try:
                             import urllib.request
+                            os.makedirs(model_dir, exist_ok=True)
                             log_callback(f"Retrieving missing model architecture metadata for '{matched_repo}'...")
                             aux_files = [
                                 "config.json", "tokenizer.json", "tokenizer_config.json",
@@ -204,14 +237,16 @@ class UniversalAIEngine:
                                     try:
                                         url = f"https://huggingface.co/{matched_repo}/raw/main/{af}"
                                         urllib.request.urlretrieve(url, dest)
-                                    except Exception:
-                                        pass
+                                    except Exception as e_file:
+                                        if af == "config.json":
+                                            log_callback(f"Metadata fetch warning ({af}): {e_file}")
                             if os.path.exists(config_path):
                                 log_callback(f"Successfully configured '{matched_repo}' architecture metadata.")
                         except Exception as e_rec:
                             log_callback(f"Online metadata sync note: {e_rec}")
 
                     if not os.path.exists(config_path):
+                        self.model_path = None
                         err_msg = (
                             f"Model configuration file ('config.json') is missing in '{model_dir}'. "
                             "Safetensors weight files require their companion architecture config to load. "

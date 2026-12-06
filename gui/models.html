@@ -550,15 +550,24 @@
     // --- State Restore ---
     function restoreState() {
         pywebview.api.get_active_state().then(state => {
+            const pathMissing = Boolean(state.ai_path && state.ai_path_exists === false);
             if (state.ai_path) {
                 const pathEl = document.getElementById('model-folder-path');
-                if (pathEl) pathEl.value = state.ai_path;
-                if (state.ai_loaded) {
-                    const statusEl = document.getElementById('gpu-status-text');
-                    if (statusEl) statusEl.innerText = "✓ Active Model: " + state.ai_path.split(/[\\/]/).pop();
+                if (pathEl) pathEl.value = pathMissing ? "" : state.ai_path;
+                const statusEl = document.getElementById('gpu-status-text');
+                if (pathMissing) {
+                    if (statusEl) {
+                        statusEl.innerText = "Saved model not found on disk — select a valid model";
+                        statusEl.classList.add('text-error');
+                    }
+                } else if (state.ai_loaded) {
+                    if (statusEl) {
+                        statusEl.classList.remove('text-error');
+                        statusEl.innerText = "✓ Active Model: " + state.ai_path.split(/[\\/]/).pop();
+                    }
                 } else {
-                    const statusEl = document.getElementById('gpu-status-text');
                     if (statusEl && statusEl.innerText.indexOf('Loaded') === -1 && statusEl.innerText.indexOf('Loading') === -1) {
+                        statusEl.classList.remove('text-error');
                         statusEl.innerText = "Ready to load: " + state.ai_path.split(/[\\/]/).pop();
                     }
                 }

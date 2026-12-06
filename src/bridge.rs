@@ -77,9 +77,14 @@ impl BridgeHandler {
                     std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string())
                 });
 
+                let ai_path_exists = conf.ai_path.as_ref()
+                    .map(|p| std::path::Path::new(p).exists())
+                    .unwrap_or(false);
+
                 serde_json::json!({
                     "settings": conf.settings,
                     "ai_path": conf.ai_path,
+                    "ai_path_exists": ai_path_exists,
                     "ai_loaded": loaded,
                     "model_loaded": loaded,
                     "conv_id": conv_id,
@@ -215,6 +220,13 @@ impl BridgeHandler {
 
                 if path.is_empty() {
                     return serde_json::json!({ "success": false, "error": "No model path specified" });
+                }
+
+                if !std::path::Path::new(path).exists() {
+                    return serde_json::json!({
+                        "success": false,
+                        "error": format!("Model file or folder not found on disk: '{}'. Please select an existing model.", path)
+                    });
                 }
 
                 let use_gpu = conf.settings.gpu_acceleration;
